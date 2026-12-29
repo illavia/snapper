@@ -101,6 +101,11 @@ final class ScrollSession {
     private var lastPost: Date?
     /// Turns of the wheel in a row that moved nothing.
     private var stalls = 0
+    private var everMoved = false
+    private var lastMove = Date.distantPast
+    /// Longest time the content took to start moving after a turn of the wheel.
+    private var reaction: TimeInterval = 0
+    private var turns = 0
 
     /// `auto` starts auto-scroll straight away (test hook); normally the bar's button does.
     static func start(rect: CGRect, screen: NSScreen, auto: Bool = false,
@@ -216,6 +221,9 @@ final class ScrollSession {
         stalls = 0
         movedSincePost = true
         lastPost = nil
+        everMoved = false
+        reaction = 0
+        turns = 0
         autoButton?.setTitle("Stop auto")
         showProgress()
         Log.write("auto-scroll: started, \(wheelStep) pt a turn")
@@ -235,24 +243,37 @@ final class ScrollSession {
     private func driveAuto(after outcome: ScrollStitcher.Outcome) {
         switch outcome {
         case .appended, .moved:
+            if !movedSincePost, let lastPost {
+                // How long this app takes to react to the wheel. A mirrored iPhone takes far longer than a browser.
+                reaction = max(reaction, Date().timeIntervalSince(lastPost))
+            }
             quiet = 0
             movedSincePost = true
+            everMoved = true
             stalls = 0
+            lastMove = Date()
         case .unchanged:
             quiet += 1
         case .first, .noMatch:
             break
         }
-        let waited = lastPost.map { Date().timeIntervalSince($0) } ?? .infinity
-        // After a turn that moved the content, two still frames mean it has settled. After a turn that
-        // has moved nothing yet, wait longer: the app may simply not have reacted.
-        let settled = movedSincePost ? (quiet >= 2 || waited > 1.5) : (quiet >= 10 || waited > 1.5)
-        guard settled else { return }
-        if lastPost != nil, !movedSincePost {
+        let sincePost = lastPost.map { Date().timeIntervalSince($0) } ?? .infinity
+        if movedSincePost {
+            // The content is moving, or has moved: wait until it has been still for a moment.
+            let still = Date().timeIntervalSince(lastMove)
+            guard lastPost == nil || (quiet >= 2 && still > min(max(reaction, 0.06), 0.4)) || sincePost > 2.5 else { return }
+        } else {
+            // Nothing has moved since the last turn. Give the app time to react before counting it.
+            let patience = everMoved ? min(max(reaction * 3, 0.5), 1.5) : 1.5
+            guard sincePost > patience else { return }
             stalls += 1
-            if stalls >= 2 {
-                Log.write("auto-scroll: reached the end at \(stitcher.totalHeight) px")
-                finish(deliver: true)
+            if stalls >= (everMoved ? 2 : 3) {
+                if everMoved {
+                    Log.write("auto-scroll: reached the end at \(stitcher.totalHeight) px after \(turns) turns")
+                    finish(deliver: true)
+                } else {
+                    stopAuto("Auto-scroll could not move this. Scroll it yourself, then press Done")
+                }
                 return
             }
         }
@@ -264,9 +285,18 @@ final class ScrollSession {
             stopAuto("Stopped: the pointer left the area. Press Auto-scroll to go on")
             return
         }
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                  wheel1: Int32(-wheelStep), wheel2: 0, wheel3: 0) else { return }
-        event.post(tap: .cghidEventTap)
+        // Several small turns in quick succession, as a real wheel sends them. One big jump is
+        // ignored by some apps.
+        let parts = 6
+        for part in 0..<parts {
+            let amount = wheelStep / parts + (part == 0 ? wheelStep % parts : 0)
+            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                      wheel1: Int32(-amount), wheel2: 0, wheel3: 0) else { return }
+            event.location = location
+            event.post(tap: .cghidEventTap)
+            usleep(4_000)
+        }
+        turns += 1
         lastPost = Date()
         quiet = 0
         movedSincePost = false
