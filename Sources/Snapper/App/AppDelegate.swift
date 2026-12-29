@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.registerAll()
 
         if !CaptureEngine.hasPermission { CGRequestScreenCaptureAccess() }
-        Log.write("launched, screen permission: \(CaptureEngine.hasPermission)")
+        Log.write("launched, screen permission: \(CaptureEngine.hasPermission), auto-scroll permission: \(CGPreflightPostEventAccess())")
         TextGrab.warmUp()
         EditStore.prune()
     }
@@ -142,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !OverlayController.isActive, !ScrollSession.isActive else { return }
         Task {
             do {
-                let hint = "Drag over the area that scrolls, then scroll down slowly"
+                let hint = "Drag over the area that scrolls, then scroll down or press Auto-scroll"
                 guard let picked = try await OverlayController.pick(allowWindows: true, hint: hint) else { return }
                 try await Task.sleep(nanoseconds: 250_000_000)
                 ScrollSession.start(rect: picked.rect, screen: picked.frozen.screen) { [weak self] image, scale in
@@ -364,7 +364,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         }
                     }
                 } else {
-                    ScrollSession.start(rect: rect, screen: screen) { [weak self] image, scale in
+                    // `auto` presses Auto-scroll at once. That moves the pointer and turns the wheel.
+                    let auto = items.contains(where: { $0.name == "auto" })
+                    ScrollSession.start(rect: rect, screen: screen, auto: auto) { [weak self] image, scale in
                         self?.deliver(image, scale: scale, kind: "scrolling")
                     }
                 }

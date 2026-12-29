@@ -38,11 +38,7 @@ enum CaptureEngine {
             throw CaptureError.noDisplay
         }
         let listed = Date()
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let mine = includeOwnWindows ? [] : content.windows.filter {
-            $0.owningApplication?.processID == pid && $0.windowLayer != 0
-        }
-        let filter = SCContentFilter(display: display, excludingWindows: mine)
+        let filter = ownWindowFilter(display: display, content: content, includeOwn: includeOwnWindows)
         let config = SCStreamConfiguration()
         let scale = screen.backingScaleFactor
         config.width = Int((CGFloat(display.width) * scale).rounded())
@@ -52,6 +48,21 @@ enum CaptureEngine {
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         Log.write("grab: \(image.width)x\(image.height) window list \(Int(listed.timeIntervalSince(began) * 1000)) ms, pixels \(Int(Date().timeIntervalSince(listed) * 1000)) ms")
         return Frozen(image: image, screen: screen)
+    }
+
+    /// A filter for one display that leaves out Snapper's floating pieces but keeps its ordinary windows.
+    ///
+    /// Snapper is excluded as an app, which the system applies to its windows as they come and go.
+    /// Excluding a list of windows instead missed the scrolling bar on a second display.
+    static func ownWindowFilter(display: SCDisplay, content: SCShareableContent, includeOwn: Bool) -> SCContentFilter {
+        if includeOwn { return SCContentFilter(display: display, excludingWindows: []) }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let mine = content.windows.filter { $0.owningApplication?.processID == pid }
+        if let app = content.applications.first(where: { $0.processID == pid }) {
+            return SCContentFilter(display: display, excludingApplications: [app],
+                                   exceptingWindows: mine.filter { $0.windowLayer == 0 })
+        }
+        return SCContentFilter(display: display, excludingWindows: mine.filter { $0.windowLayer != 0 })
     }
 
     /// Captures a rectangle of a display. `rect` is in points, top-left origin, relative to that display.

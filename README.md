@@ -53,10 +53,19 @@ if macOS refuses the keys the row says so.
 
 ### Scrolling capture
 
-Pick the area that scrolls, then scroll down yourself. Snapper grabs frames as you go and stitches
-them into one tall image. A bar shows the height so far, with Done (Return) and Cancel (Esc).
+Pick the area that scrolls, then either scroll down yourself or press **Auto-scroll** on the bar.
+Snapper grabs frames as the content moves and stitches them into one tall image. The bar shows the
+height so far, with Auto-scroll, Done (Return) and Cancel (Esc).
 
+- **Auto-scroll** moves the pointer to the middle of the area, turns the wheel for you until the
+  content stops moving, then saves the capture by itself. Press the button again to stop it, or Esc
+  to cancel. It needs the Accessibility permission (System Settings > Privacy & Security >
+  Accessibility, turn on Snapper); the first press asks for it. On a page that keeps loading more as
+  you go, it carries on until 40,000 pixels.
 - Sticky headers and footers are kept once.
+- Things that stay put while the rest scrolls (a browser side panel, a floating bar) no longer stop
+  the frames lining up. They are repeated down the picture, so pick just the part that scrolls for
+  a clean result.
 - Scrolling back up is harmless.
 - If you scroll so fast that two frames share nothing, the bar says it has lost its place:
   scroll back up a little and carry on.
@@ -175,14 +184,14 @@ Coordinates are in points from the top-left of the primary display.
 |---|---|
 | `snapper://capture`, `fullscreen`, `scroll`, `text`, `pin` | Same as the shortcuts |
 | `snapper://rect?x=&y=&w=&h=` | Capture a rectangle with no picker |
-| `snapper://scrollrect?x=&y=&w=&h=` then `snapper://scrolldone` | Scrolling capture of a rectangle |
+| `snapper://scrollrect?x=&y=&w=&h=` then `snapper://scrolldone` | Scrolling capture of a rectangle. Add `&auto=1` to press Auto-scroll at once |
 | `snapper://textrect?…`, `snapper://pinrect?…` | Grab text from, or pin, a rectangle |
 | `snapper://history`, `about`, `closepins` | Open history, open About, close all pins |
 | `snapper://selftest?kind=region\|window\|editor` | Drive the picker or editor with simulated input |
 
 ## Not included
 
-Video recording, auto-scroll, delayed capture, cloud upload and sharing.
+Video recording, delayed capture, cloud upload and sharing.
 
 ## Licence
 

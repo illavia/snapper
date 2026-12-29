@@ -48,7 +48,10 @@ public final class ScrollStitcher {
     private let blocks = 16
     /// Mean luminance difference per pixel under which two rows count as the same.
     private let rowTolerance = 0.5
-    private let matchTolerance = 1.0
+    /// Mean luminance difference per pixel under which two cells (one block of one row) count as the same.
+    private let cellTolerance = 1.5
+    /// Share of the compared cells that must agree for an offset to be accepted.
+    private let matchShare = 0.85
 
     public init() {}
 
@@ -159,6 +162,11 @@ public final class ScrollStitcher {
     }
 
     /// Finds `d` such that current[y] == previous[y + d] inside the moving band. Positive means scrolled down.
+    ///
+    /// Cells that did not change in place are left out of the comparison. That covers anything that
+    /// stays put while the rest scrolls (a side panel, a floating bar, blank margins), so only the
+    /// part that really moved decides the offset. An offset is accepted when most of the remaining
+    /// cells agree, so a small area that changes by itself (a video, an image still loading) is tolerated.
     private func findOffset(previous: [Int32], current: [Int32], top: Int, bottom: Int) -> Int? {
         let h = frameHeight
         let bandStart = top, bandEnd = h - bottom
@@ -170,35 +178,53 @@ public final class ScrollStitcher {
         for y in (bandStart + 1)..<bandEnd where rowDistance(current, y, current, y - 1) > rowTolerance { distinct += 1 }
         guard distinct >= 6 else { return nil }
 
+        let cellScale = signatureScale / Double(blocks)
+        let stillLimit = Int32(rowTolerance * cellScale)
+        let sameLimit = Int32(cellTolerance * cellScale)
+        var still = [Bool](repeating: false, count: h * blocks)
+        var moving = 0
+        for i in (bandStart * blocks)..<(bandEnd * blocks) {
+            if abs(previous[i] - current[i]) <= stillLimit { still[i] = true } else { moving += 1 }
+        }
+        // Too little of the band moved to judge by.
+        guard moving >= blocks * 6 else { return nil }
+
         let minOverlap = max(16, band / 10)
         let maxShift = band - minOverlap
         guard maxShift >= 1 else { return nil }
         let step = max(1, band / 240)
 
-        func score(_ d: Int, step: Int) -> Double {
+        /// Share of the comparable cells that agree at offset `d`, or nil if too few can be compared.
+        func share(_ d: Int, step: Int) -> Double? {
             // current rows y in [lo, hi) compare with previous rows y + d
             let lo = max(bandStart, bandStart - d)
             let hi = min(bandEnd, bandEnd - d)
-            guard hi - lo >= minOverlap else { return .infinity }
-            var total = 0.0
-            var count = 0
+            guard hi - lo >= minOverlap else { return nil }
+            var compared = 0, same = 0, rows = 0
             var y = lo
             while y < hi {
-                total += rowDistance(current, y, previous, y + d)
-                count += 1
+                let i = y * blocks, j = (y + d) * blocks
+                for k in 0..<blocks where !still[i + k] && !still[j + k] {
+                    compared += 1
+                    if abs(current[i + k] - previous[j + k]) <= sameLimit { same += 1 }
+                }
+                rows += 1
                 y += step
             }
-            return total / Double(count)
+            guard compared >= max(blocks * 2, rows * 2) else { return nil }
+            return Double(same) / Double(compared)
         }
 
-        var best: (d: Int, score: Double)?
-        for magnitude in 1...maxShift {
+        var best: (d: Int, share: Double)?
+        search: for magnitude in 1...maxShift {
             for d in [magnitude, -magnitude] {
-                let s = score(d, step: step)
-                if s <= matchTolerance, best == nil || s < best!.score - 0.02 { best = (d, s) }
+                guard let s = share(d, step: step), s >= matchShare else { continue }
+                if best == nil || s > best!.share + 0.01 { best = (d, s) }
+                // As good as it gets; the smallest such shift is the one to trust.
+                if s >= 0.995 { break search }
             }
         }
-        guard let candidate = best else { return nil }
-        return score(candidate.d, step: 1) <= matchTolerance ? candidate.d : nil
+        guard let candidate = best, let exact = share(candidate.d, step: 1) else { return nil }
+        return exact >= matchShare ? candidate.d : nil
     }
 }

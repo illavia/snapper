@@ -124,4 +124,64 @@ final class ScrollStitcherTests: XCTestCase {
         XCTAssertEqual(stitcher.add(view(page, offset: 600, viewHeight: 300)), .appended(rows: 200))
         XCTAssertTrue(stitcher.result() == page, "stitched image differs from the page")
     }
+
+    /// Paints `patch` over `frame` with its top-left corner at (`x`, `y`).
+    private func paint(_ patch: PixelFrame, over frame: PixelFrame, x: Int, y: Int) -> PixelFrame {
+        var data = frame.data
+        for row in 0..<patch.height {
+            let from = row * patch.width * 4
+            let to = ((y + row) * frame.width + x) * 4
+            data.replaceSubrange(to..<(to + patch.width * 4), with: patch.data[from..<(from + patch.width * 4)])
+        }
+        return PixelFrame(width: frame.width, height: frame.height, data: data)
+    }
+
+    func testSidePanelThatDoesNotScrollIsTolerated() {
+        // A browser side panel: the right eighth of the area stays put while the page scrolls.
+        let page = makePage(width: 320, height: 2600, seed: 11)
+        let panel = makePage(width: 40, height: 400, seed: 12)
+        let stitcher = ScrollStitcher()
+        var offset = 0
+        XCTAssertEqual(stitcher.add(paint(panel, over: view(page, offset: 0, viewHeight: 400), x: 280, y: 0)), .first)
+        for step in [60, 140, 9, 250, 301, 77, 190, 233, 120, 310, 200, 310] {
+            offset += step
+            let frame = paint(panel, over: view(page, offset: offset, viewHeight: 400), x: 280, y: 0)
+            XCTAssertEqual(stitcher.add(frame), .appended(rows: step), "step \(step)")
+        }
+        XCTAssertEqual(stitcher.totalHeight, offset + 400)
+    }
+
+    func testFloatingBarOverPartOfTheAreaIsTolerated() {
+        // Something that floats over the page near the bottom, across half the width.
+        let page = makePage(width: 320, height: 2600, seed: 21)
+        let bar = makePage(width: 160, height: 40, seed: 22)
+        let stitcher = ScrollStitcher()
+        var offset = 0
+        XCTAssertEqual(stitcher.add(paint(bar, over: view(page, offset: 0, viewHeight: 400), x: 80, y: 340)), .first)
+        for step in [60, 140, 9, 250, 301, 77, 190, 233, 120, 310, 200, 310] {
+            offset += step
+            let frame = paint(bar, over: view(page, offset: offset, viewHeight: 400), x: 80, y: 340)
+            XCTAssertEqual(stitcher.add(frame), .appended(rows: step), "step \(step)")
+        }
+        XCTAssertEqual(stitcher.totalHeight, offset + 400)
+    }
+
+    func testSmallAreaThatChangesByItselfIsTolerated() {
+        // A video or a loading image: a patch that scrolls with the page but looks different in every frame.
+        let page = makePage(width: 320, height: 2600, seed: 31)
+        let stitcher = ScrollStitcher()
+        var offset = 0
+        XCTAssertEqual(stitcher.add(view(page, offset: 0, viewHeight: 400)), .first)
+        for (index, step) in [60, 140, 9, 250, 201, 77, 190, 233, 120, 210, 200, 310].enumerated() {
+            offset += step
+            // The patch sits at page row 900 and is only painted while fully in view.
+            var frame = view(page, offset: offset, viewHeight: 400)
+            let y = 900 - offset
+            if y >= 0, y + 60 <= 400 {
+                frame = paint(makePage(width: 60, height: 60, seed: UInt64(100 + index)), over: frame, x: 20, y: y)
+            }
+            XCTAssertEqual(stitcher.add(frame), .appended(rows: step), "step \(step)")
+        }
+        XCTAssertEqual(stitcher.totalHeight, offset + 400)
+    }
 }

@@ -11,12 +11,21 @@ final class RegionGrabber {
     /// `rect` is in points, top-left origin, relative to the display. Snapper's own windows are left out.
     init(rect: CGRect, screen: NSScreen) async throws {
         guard CaptureEngine.hasPermission else { throw CaptureError.noPermission }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // The scrolling bar has just been put on screen. Wait until the system lists Snapper as an app
+        // with windows, otherwise there is nothing to exclude and the bar ends up in the picture.
+        let pid = ProcessInfo.processInfo.processIdentifier
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var tries = 0
+        while !content.applications.contains(where: { $0.processID == pid }), tries < 10 {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            tries += 1
+        }
         guard let id = screen.displayID,
               let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureError.noDisplay }
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let mine = content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer != 0 }
-        filter = SCContentFilter(display: display, excludingWindows: mine)
+        let mine = content.windows.filter { $0.owningApplication?.processID == pid }
+        Log.write("scrolling: leaving out Snapper (\(mine.count) windows listed, waited \(tries * 40) ms)")
+        filter = CaptureEngine.ownWindowFilter(display: display, content: content, includeOwn: false)
         config = SCStreamConfiguration()
         let scale = screen.backingScaleFactor
         config.sourceRect = rect
@@ -57,7 +66,8 @@ extension PixelFrame {
     }
 }
 
-/// Scrolling capture: the user scrolls, frames of the chosen region are stitched as they arrive.
+/// Scrolling capture: the user scrolls, or Snapper does (Auto-scroll), and frames of the chosen region
+/// are stitched as they arrive.
 @MainActor
 final class ScrollSession {
     private static var current: ScrollSession?
@@ -82,11 +92,24 @@ final class ScrollSession {
     private var lost = 0
     private var busy: TimeInterval = 0
 
-    static func start(rect: CGRect, screen: NSScreen, completion: @escaping (CGImage, CGFloat) -> Void) {
+    // Auto-scroll: Snapper turns the wheel itself until the content stops moving.
+    private var auto = false
+    private var autoButton: PillButton?
+    /// Frames in a row in which nothing moved.
+    private var quiet = 0
+    private var movedSincePost = true
+    private var lastPost: Date?
+    /// Turns of the wheel in a row that moved nothing.
+    private var stalls = 0
+
+    /// `auto` starts auto-scroll straight away (test hook); normally the bar's button does.
+    static func start(rect: CGRect, screen: NSScreen, auto: Bool = false,
+                      completion: @escaping (CGImage, CGFloat) -> Void) {
         guard current == nil else { return }
         let session = ScrollSession(rect: rect, screen: screen, completion: completion)
         current = session
         session.begin()
+        if auto { session.autoClicked() }
     }
 
     /// Test hook and safety net.
@@ -141,14 +164,124 @@ final class ScrollSession {
         switch outcome {
         case .noMatch:
             misses += 1
-            if misses >= 12 { setStatus("Lost my place. Scroll back up a little, then continue slowly", warn: true) }
+            if misses >= 12 {
+                if auto {
+                    stopAuto("Auto-scroll lost its place. Press Done to keep what it has")
+                } else {
+                    setStatus("Lost my place. Scroll back up a little, then continue slowly", warn: true)
+                }
+            }
         case .first, .appended, .moved:
             misses = 0
-            setStatus("Scroll down slowly · \(stitcher.totalHeight) px tall", warn: false)
+            showProgress()
         case .unchanged:
-            if misses == 0 { setStatus("Scroll down slowly · \(stitcher.totalHeight) px tall", warn: false) }
+            if misses == 0 { showProgress() }
         }
-        if stitcher.totalHeight >= Self.maxHeight { finish(deliver: true) }
+        if stitcher.totalHeight >= Self.maxHeight { finish(deliver: true); return }
+        if auto { driveAuto(after: outcome) }
+    }
+
+    /// A warning stays up for a few seconds; without this the next frame's progress text replaces it at once.
+    private var noticeUntil = Date.distantPast
+
+    private func showNotice(_ text: String) {
+        noticeUntil = Date().addingTimeInterval(8)
+        setStatus(text, warn: true)
+    }
+
+    private func showProgress() {
+        guard Date() >= noticeUntil else { return }
+        let lead = auto ? "Scrolling automatically" : "Scroll down slowly, or press Auto-scroll"
+        setStatus("\(lead) · \(stitcher.totalHeight) px tall", warn: false)
+    }
+
+    // MARK: Auto-scroll
+
+    /// The rectangle in global coordinates, top-left origin of the primary display (what Quartz events use).
+    private var globalRect: CGRect { rect.offsetBy(dx: screen.quartzOrigin.x, dy: screen.quartzOrigin.y) }
+
+    private func startAuto() {
+        // The wheel goes to whatever is under the pointer, so the pointer has to sit on the content.
+        var target = CGPoint(x: globalRect.midX, y: globalRect.midY)
+        if let hud, let primary = NSScreen.screens.first {
+            let bar = CGRect(x: hud.frame.minX, y: primary.frame.height - hud.frame.maxY,
+                             width: hud.frame.width, height: hud.frame.height).insetBy(dx: -8, dy: -8)
+            if bar.contains(target) { target.y = globalRect.minY + globalRect.height * 0.25 }
+        }
+        CGWarpMouseCursorPosition(target)
+        CGAssociateMouseAndMouseCursorPosition(1)
+        auto = true
+        noticeUntil = .distantPast
+        quiet = 0
+        stalls = 0
+        movedSincePost = true
+        lastPost = nil
+        autoButton?.setTitle("Stop auto")
+        showProgress()
+        Log.write("auto-scroll: started, \(wheelStep) pt a turn")
+    }
+
+    private func stopAuto(_ status: String? = nil) {
+        guard auto else { return }
+        auto = false
+        autoButton?.setTitle("Auto-scroll")
+        if let status { showNotice(status) } else { showProgress() }
+        Log.write("auto-scroll: stopped\(status.map { " (\($0))" } ?? "")")
+    }
+
+    /// A third of the area a turn leaves plenty of overlap for matching.
+    private var wheelStep: Int { Int(min(max(rect.height * 0.33, 40), 500)) }
+
+    private func driveAuto(after outcome: ScrollStitcher.Outcome) {
+        switch outcome {
+        case .appended, .moved:
+            quiet = 0
+            movedSincePost = true
+            stalls = 0
+        case .unchanged:
+            quiet += 1
+        case .first, .noMatch:
+            break
+        }
+        let waited = lastPost.map { Date().timeIntervalSince($0) } ?? .infinity
+        // After a turn that moved the content, two still frames mean it has settled. After a turn that
+        // has moved nothing yet, wait longer: the app may simply not have reacted.
+        let settled = movedSincePost ? (quiet >= 2 || waited > 1.5) : (quiet >= 10 || waited > 1.5)
+        guard settled else { return }
+        if lastPost != nil, !movedSincePost {
+            stalls += 1
+            if stalls >= 2 {
+                Log.write("auto-scroll: reached the end at \(stitcher.totalHeight) px")
+                finish(deliver: true)
+                return
+            }
+        }
+        turnWheel()
+    }
+
+    private func turnWheel() {
+        guard let location = CGEvent(source: nil)?.location, globalRect.contains(location) else {
+            stopAuto("Stopped: the pointer left the area. Press Auto-scroll to go on")
+            return
+        }
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: Int32(-wheelStep), wheel2: 0, wheel3: 0) else { return }
+        event.post(tap: .cghidEventTap)
+        lastPost = Date()
+        quiet = 0
+        movedSincePost = false
+    }
+
+    @objc fileprivate func autoClicked() {
+        if auto { stopAuto(); return }
+        // Turning the wheel for the user needs the Accessibility permission.
+        guard CGPreflightPostEventAccess() else {
+            CGRequestPostEventAccess()
+            Log.write("auto-scroll: no permission to scroll")
+            showNotice("Turn on Snapper in System Settings › Accessibility, then press Auto-scroll")
+            return
+        }
+        startAuto()
     }
 
     private func finish(deliver: Bool) {
@@ -197,7 +330,7 @@ final class ScrollSession {
         border.orderFrontRegardless()
         self.border = border
 
-        let size = NSSize(width: 680, height: 68)
+        let size = NSSize(width: 862, height: 68)
         var origin = NSPoint(x: frame.midX - size.width / 2, y: frame.minY - size.height - 12)
         if origin.y < screen.visibleFrame.minY + 4 { origin.y = frame.maxY + 10 }
         if origin.y + size.height > screen.frame.maxY - 4 { origin.y = frame.minY + 10 }
@@ -220,19 +353,21 @@ final class ScrollSession {
         background.layer?.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
         background.layer?.borderWidth = 1
 
-        let label = NSTextField(wrappingLabelWithString: "Scroll down slowly")
+        let label = NSTextField(wrappingLabelWithString: "Scroll down slowly, or press Auto-scroll")
         label.font = .systemFont(ofSize: 15, weight: .medium)
         label.textColor = .white
         label.maximumNumberOfLines = 2
         label.isSelectable = false
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: size.width - 20 - 12 - 150 - 140 - 24).isActive = true
+        label.widthAnchor.constraint(equalToConstant: size.width - 20 - 12 - 170 - 150 - 140 - 36).isActive = true
+        let autoScroll = PillButton(title: "Auto-scroll", fill: .systemBlue, width: 170,
+                                    target: self, action: #selector(autoClicked))
         let done = PillButton(title: "Done  ⏎", fill: .systemGreen, width: 150,
                               target: self, action: #selector(doneClicked))
         let cancel = PillButton(title: "Cancel  esc", fill: NSColor(white: 0.38, alpha: 1), width: 140,
                                 target: self, action: #selector(cancelClicked))
 
-        let stack = NSStackView(views: [label, done, cancel])
+        let stack = NSStackView(views: [label, autoScroll, done, cancel])
         stack.orientation = .horizontal
         stack.spacing = 12
         stack.distribution = .fill
@@ -247,6 +382,7 @@ final class ScrollSession {
             stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
             stack.topAnchor.constraint(equalTo: background.topAnchor),
             stack.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            autoScroll.centerYAnchor.constraint(equalTo: background.centerYAnchor),
             done.centerYAnchor.constraint(equalTo: background.centerYAnchor),
             cancel.centerYAnchor.constraint(equalTo: background.centerYAnchor),
             label.centerYAnchor.constraint(equalTo: background.centerYAnchor),
@@ -255,6 +391,7 @@ final class ScrollSession {
         hud.orderFrontRegardless()
         self.hud = hud
         self.label = label
+        self.autoButton = autoScroll
     }
 
     private func setStatus(_ text: String, warn: Bool) {
@@ -279,10 +416,7 @@ private final class PillButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.backgroundColor = fill.cgColor
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 17, weight: .bold),
-            .foregroundColor: NSColor.white,
-        ])
+        setTitle(title)
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: width).isActive = true
         heightAnchor.constraint(equalToConstant: 46).isActive = true
@@ -293,6 +427,13 @@ private final class PillButton: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setTitle(_ title: String) {
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 17, weight: .bold),
+            .foregroundColor: NSColor.white,
+        ])
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) {

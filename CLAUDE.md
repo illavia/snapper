@@ -23,7 +23,7 @@ current when behaviour changes. This file holds what a new session needs that th
 ## Build, run, test
 
     ./build.sh && open /Applications/Snapper.app     # local build, installs and relaunches
-    swift test                                       # stitching logic, 6 tests
+    swift test                                       # stitching logic, 9 tests
 
 - To compile without touching the installed app: `./build.sh --no-install` (builds and signs into
   `build/` only). `./release.sh --no-notarise` stops before anything is sent to Apple.
@@ -81,6 +81,10 @@ summary); the handlers are in `application(_:open:)` in `App/AppDelegate.swift`.
   buttons, with no capture and the clipboard untouched; `trash=1` presses its Trash button, so only
   point that at a scratch copy.
 - `settings`, `history`, `about`, `closepins`, `scrollrect` then `scrolldone`, `textrect`, `pinrect`.
+- `scrollrect?…&auto=1` presses Auto-scroll at once. With the Accessibility permission that moves the
+  pointer and turns the wheel on whatever is in the rectangle, so only run it when the owner expects
+  it. Without the permission it only shows the system prompt and the bar's message. The launch line
+  in the log says which: `auto-scroll permission: true|false`.
 - `open?path=` opens a file in the editor. `thumbbuttons` shows the thumbnail's hover buttons so they
   can be photographed. `menushot?path=` opens the menu bar menu and saves a picture of it.
 - `appearance?mode=light|dark` forces the look for this run only; any other value follows the system.
@@ -108,10 +112,15 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
   `inMemoryCopy()` (`Editor/EditStore.swift`).
 - **Shortcut swaps.** `RegisterEventHotKey` returns -9878 if the keys are still held by another
   action. `ShortcutStore.registerAll()` unregisters everything first; keep that order.
-- **Own windows in captures.** Only Snapper windows above layer 0 (overlay, thumbnail, pins, toast)
-  are excluded. Its normal windows are captured like any other app's.
+- **Own windows in captures.** Snapper is left out as an app, except its ordinary windows at layer 0
+  (editor, history, About), which are captured like any other app's
+  (`CaptureEngine.ownWindowFilter`). Leaving out a list of windows instead missed the scrolling bar
+  on the second display, which then sat in every frame and stopped them lining up.
 - **Scroll stitching.** Cache the `SCContentFilter` (`RegionGrabber`), about 27 ms a frame; rebuilding
   it each frame loses fast scrolls. The stitcher restarts if its first frame never matches.
+  Cells that do not change in place (side panels, floating bars, margins) are left out of the
+  matching, and an offset is accepted when 85% of the rest agree; comparing whole rows failed on a
+  browser window with a side panel.
 - **Text recognition** takes tens of seconds the first time after launch, so it is warmed up in the
   background at start.
 - **Text marks** are drawn as solid labels. An outline or glow was unreadable on busy backgrounds.
@@ -120,7 +129,8 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
 
 ## Not yet checked by a real hand
 
-The print panel itself and paper from a real printer, Print… in the history right-click menu,
+Auto-scroll from start to finish (it needs the Accessibility switch, so it has only been checked as
+far as the permission message), the print panel itself and paper from a real printer, Print… in the history right-click menu,
 clicking the hover ✕ in history and the Trash button on the thumbnail,
 trackpad pinch zoom in the editor, hover buttons with a real mouse, dragging the thumbnail into
 another app, recording a shortcut with real keys, the £ sign in grabbed text, scrolling a PDF.
@@ -133,6 +143,9 @@ another app, recording a shortcut with real keys, the £ sign in grabbed text, s
 - Edits are non-destructive: the flattened PNG is in the save folder, the original and the marks are
   in `~/Library/Application Support/Snapper/Edits`.
 - History is just the save folder. No database, nothing to maintain.
-- Left out on purpose: video, auto-scroll, delayed capture, cloud upload.
+- Left out on purpose: video, delayed capture, cloud upload.
+- Auto-scroll was left out at first and added on 29 Dec 2026 at the owner's request, as a button on
+  the scrolling bar. It posts wheel events, so it needs the Accessibility permission, which only the
+  owner can switch on.
 - A Windows version was considered on 17 Nov 2026 and parked: it is a full rewrite, needs a Windows
   machine to test on, and nobody has asked for it.
