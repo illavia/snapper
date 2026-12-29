@@ -237,6 +237,19 @@ public final class ScrollStitcher {
         // Too little of the band moved to judge by.
         guard moving >= blocks * 6 else { return nil }
 
+        // Cells with something in them (text, an edge of a picture). Two blank cells agreeing says nothing:
+        // on a mostly white page they made a wrong offset score nearly as well as the right one.
+        let detailLimit = Int32(cellTolerance * cellScale)
+        func detailMap(_ sig: [Int32]) -> [Bool] {
+            var out = [Bool](repeating: false, count: h * blocks)
+            for i in blocks..<(h * blocks - blocks)
+            where abs(sig[i] - sig[i - blocks]) > detailLimit || abs(sig[i] - sig[i + blocks]) > detailLimit {
+                out[i] = true
+            }
+            return out
+        }
+        let detailPrevious = detailMap(previous), detailCurrent = detailMap(current)
+
         let minOverlap = max(16, band / 10)
         let maxShift = band - minOverlap
         guard maxShift >= 1 else { return nil }
@@ -252,7 +265,7 @@ public final class ScrollStitcher {
             var y = lo
             while y < hi {
                 let i = y * blocks, j = (y + d) * blocks
-                for k in 0..<blocks where !still[i + k] && !still[j + k] {
+                for k in 0..<blocks where !still[i + k] && !still[j + k] && (detailCurrent[i + k] || detailPrevious[j + k]) {
                     compared += 1
                     if abs(current[i + k] - previous[j + k]) <= sameLimit { same += 1 }
                 }

@@ -125,6 +125,8 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
   in), not a lost frame: the stitcher refreshes its picture (`.updated`). Without that, every later
   frame was compared with a picture the page no longer showed. When pictures load mid-scroll, an
   offset is also accepted at 50% if it stands 20 points clear of any other.
+  Only cells with detail in them are compared: on a mostly white page (BBC News) blank cells
+  agreeing made a wrong offset score 68% against 75% for the right one.
 - **Auto-scroll wheel turns.** Safari ignores pixel-unit wheel events; line units (what a mouse
   sends) work in Safari and Chrome, and the line count tunes itself each turn. iPhone Mirroring
   ignores both. Auto-scroll waits for the page to stop changing before each turn.
@@ -136,8 +138,8 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
 
 ## Not yet checked by a real hand
 
-Auto-scroll on real sites (it is checked on local test pages in Safari and Chrome, including one
-with late-loading pictures), the print panel itself and paper from a real printer, Print… in the history right-click menu,
+Auto-scroll by the owner's own hand (it is checked through the hook on local test pages in Safari and
+Chrome and on BBC News in Chrome), the print panel itself and paper from a real printer, Print… in the history right-click menu,
 clicking the hover ✕ in history and the Trash button on the thumbnail,
 trackpad pinch zoom in the editor, hover buttons with a real mouse, dragging the thumbnail into
 another app, recording a shortcut with real keys, the £ sign in grabbed text, scrolling a PDF.
