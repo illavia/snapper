@@ -23,7 +23,7 @@ current when behaviour changes. This file holds what a new session needs that th
 ## Build, run, test
 
     ./build.sh && open /Applications/Snapper.app     # local build, installs and relaunches
-    swift test                                       # stitching logic, 10 tests
+    swift test                                       # stitching logic, 11 tests
 
 - To compile without touching the installed app: `./build.sh --no-install` (builds and signs into
   `build/` only). `./release.sh --no-notarise` stops before anything is sent to Apple.
@@ -81,6 +81,7 @@ summary); the handlers are in `application(_:open:)` in `App/AppDelegate.swift`.
   buttons, with no capture and the clipboard untouched; `trash=1` presses its Trash button, so only
   point that at a scratch copy.
 - `settings`, `history`, `about`, `closepins`, `scrollrect` then `scrolldone`, `textrect`, `pinrect`.
+- `scrollauto` presses Auto-scroll on a scrolling capture that is already open (same cautions).
 - `scrollrect?…&auto=1` presses Auto-scroll at once. With the Accessibility permission that moves the
   pointer and turns the wheel on whatever is in the rectangle, so only run it when the owner expects
   it. Without the permission it only shows the system prompt and the bar's message. The launch line
@@ -129,6 +130,10 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
   agreeing made a wrong offset score 68% against 75% for the right one.
   With blank cells left out, a zoomed-in page has few cells to compare: the minimum is kept low
   (`rows / 4`), because a higher one silently skipped the correct offset.
+  A zoomed page lands between pixels when it scrolls, so its text is drawn slightly differently in
+  every frame: two frames a clean 427 rows apart agreed on only 32% of cells. When nothing else
+  fits, `softOffset` lets each cell differ by half its step to the row above or below, and needs 70%
+  agreement standing 30 points clear. The saved `good.png` and `bad.png` are what found this.
 - **Debugging a scroll that will not line up.** Create the folder `~/Library/Logs/Snapper-debug`:
   when Auto-scroll loses its place it saves `good.png` (last frame that lined up) and `bad.png`
   there, and the log's `no match` lines give the best offset and its score. Delete the folder after.

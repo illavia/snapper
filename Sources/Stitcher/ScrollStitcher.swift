@@ -61,6 +61,9 @@ public final class ScrollStitcher {
     /// the best offset elsewhere.
     private let looseShare = 0.35
     private let peakMargin = 0.2
+    /// The same two limits for the forgiving comparison used last (`softOffset`).
+    private let softShare = 0.7
+    private let softMargin = 0.3
 
     public init() {}
 
@@ -256,7 +259,7 @@ public final class ScrollStitcher {
         let step = max(1, band / 240)
 
         /// Share of the comparable cells that agree at offset `d`, or nil if too few can be compared.
-        func share(_ d: Int, step: Int) -> Double? {
+        func share(_ d: Int, step: Int, soft: Bool = false) -> Double? {
             // current rows y in [lo, hi) compare with previous rows y + d
             let lo = max(bandStart, bandStart - d)
             let hi = min(bandEnd, bandEnd - d)
@@ -267,7 +270,15 @@ public final class ScrollStitcher {
                 let i = y * blocks, j = (y + d) * blocks
                 for k in 0..<blocks where !still[i + k] && !still[j + k] && (detailCurrent[i + k] || detailPrevious[j + k]) {
                     compared += 1
-                    if abs(current[i + k] - previous[j + k]) <= sameLimit { same += 1 }
+                    var limit = sameLimit
+                    if soft, y > 0, y < h - 1, y + d > 0, y + d < h - 1 {
+                        // Half the step to the row above or below, whichever is larger.
+                        let c = current[i + k], p = previous[j + k]
+                        let slope = max(max(abs(c - current[i + k - blocks]), abs(c - current[i + k + blocks])),
+                                        max(abs(p - previous[j + k - blocks]), abs(p - previous[j + k + blocks])))
+                        limit = max(limit, slope / 2)
+                    }
+                    if abs(current[i + k] - previous[j + k]) <= limit { same += 1 }
                 }
                 rows += 1
                 y += step
@@ -297,14 +308,37 @@ public final class ScrollStitcher {
         let peak0 = shares.max(by: { $0.share < $1.share })
         let rival0 = shares.filter { abs($0.d - (peak0?.d ?? 0)) > 32 }.max(by: { $0.share < $1.share })
         diagnostic += "; best offset \(peak0?.d ?? 0) agrees \(Int((peak0?.share ?? 0) * 100))%, next \(rival0?.d ?? 0) \(Int((rival0?.share ?? 0) * 100))%, moving \(moving), tried \(shares.count)"
-        guard let peak = shares.max(by: { $0.share < $1.share }), peak.share >= looseShare else { return nil }
+        guard let peak = shares.max(by: { $0.share < $1.share }) else { return nil }
         let rival = shares.filter { abs($0.d - peak.d) > 32 }.map(\.share).max() ?? 0
-        guard peak.share - rival >= peakMargin else { return nil }
+        guard peak.share >= looseShare, peak.share - rival >= peakMargin else {
+            return softOffset(shares.map(\.d), step: step, maxShift: maxShift) { share($0, step: $1, soft: $2) }
+        }
         // The coarse search may be a row or two off; take the best of its neighbours.
         var exactBest = (d: peak.d, share: share(peak.d, step: 1) ?? 0)
         for d in (peak.d - step)...(peak.d + step) where d != 0 && abs(d) <= maxShift {
             if let s = share(d, step: 1), s > exactBest.share { exactBest = (d, s) }
         }
         return exactBest.share >= looseShare ? exactBest.d : nil
+    }
+
+    /// Last resort, for a page that lands between pixels when it scrolls (a zoomed page): its text is
+    /// drawn slightly differently in every frame, so cells with text in them never agree closely.
+    /// Each cell is allowed to differ by half of how much it differs from the row above or below,
+    /// which a true match stays within and a wrong offset does not. The bar is high and the offset
+    /// must stand well clear of any other.
+    private func softOffset(_ offsets: [Int], step: Int, maxShift: Int,
+                            share: (_ d: Int, _ step: Int, _ soft: Bool) -> Double?) -> Int? {
+        var shares: [(d: Int, share: Double)] = []
+        for d in offsets { if let s = share(d, step, true) { shares.append((d, s)) } }
+        guard let peak = shares.max(by: { $0.share < $1.share }) else { return nil }
+        let rival = shares.filter { abs($0.d - peak.d) > 32 }.map(\.share).max() ?? 0
+        diagnostic += "; soft best \(peak.d) \(Int(peak.share * 100))%, next \(Int(rival * 100))%"
+        guard peak.share >= softShare, peak.share - rival >= softMargin else { return nil }
+        // Among its neighbours, the one that agrees most closely by the ordinary measure is the nearest row.
+        var nearest = (d: peak.d, share: share(peak.d, 1, false) ?? 0)
+        for d in (peak.d - step - 1)...(peak.d + step + 1) where d != 0 && abs(d) <= maxShift {
+            if let s = share(d, 1, false), s > nearest.share { nearest = (d, s) }
+        }
+        return (share(nearest.d, 1, true) ?? 0) >= softShare ? nearest.d : nil
     }
 }

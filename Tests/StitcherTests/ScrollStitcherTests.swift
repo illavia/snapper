@@ -215,3 +215,57 @@ final class ScrollStitcherTests: XCTestCase {
         XCTAssertEqual(stitcher.result(), view(page, offset: 0, viewHeight: offset + 400))
     }
 }
+
+extension ScrollStitcherTests {
+    /// A zoomed page lands between pixels when it scrolls, so each frame is a blend of two rows.
+    func testPageThatLandsBetweenPixelsStillLinesUp() {
+        let page = makeTextPage(width: 320, height: 2400)
+        func view(_ offset: Int, blend: Int) -> PixelFrame {
+            let rowBytes = page.width * 4, viewHeight = 400
+            var data = [UInt8](repeating: 0, count: viewHeight * rowBytes)
+            for i in 0..<data.count {
+                let a = Int(page.data[offset * rowBytes + i]), b = Int(page.data[(offset + 1) * rowBytes + i])
+                data[i] = UInt8((a * (100 - blend) + b * blend) / 100)
+            }
+            return PixelFrame(width: page.width, height: viewHeight, data: data)
+        }
+        let stitcher = ScrollStitcher()
+        XCTAssertEqual(stitcher.add(view(0, blend: 0)), .first)
+        var offset = 0
+        for (step, blend) in [(130, 30), (97, 45), (160, 10), (121, 40), (143, 25)] {
+            offset += step
+            guard case .appended(let rows) = stitcher.add(view(offset, blend: blend)) else {
+                return XCTFail("lost its place at \(offset): \(stitcher.diagnostic)")
+            }
+            XCTAssertLessThanOrEqual(abs(rows - step), 2)
+        }
+        XCTAssertLessThanOrEqual(abs(stitcher.totalHeight - (offset + 400)), 3)
+    }
+
+    /// White page with lines of dark "text" in blocks of different sizes, like a news page.
+    private func makeTextPage(width: Int, height: Int) -> PixelFrame {
+        var data = [UInt8](repeating: 255, count: width * height * 4)
+        var state: UInt64 = 7
+        func next() -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int(state >> 40) }
+        var y = 10
+        while y < height - 40 {
+            let lineHeight = 8 + next() % 14, start = 10 + next() % 40, end = width - 10 - next() % 120
+            for row in y..<(y + lineHeight) {
+                var x = start
+                while x < end {
+                    let run = 2 + next() % 6
+                    if next() % 3 != 0 {
+                        for px in x..<min(x + run, end) {
+                            let i = (row * width + px) * 4
+                            let v = UInt8(20 + next() % 60)
+                            data[i] = v; data[i + 1] = v; data[i + 2] = v
+                        }
+                    }
+                    x += run + next() % 4
+                }
+            }
+            y += lineHeight + 6 + next() % 40
+        }
+        return PixelFrame(width: width, height: height, data: data)
+    }
+}
