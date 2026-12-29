@@ -272,7 +272,8 @@ public final class ScrollStitcher {
                 rows += 1
                 y += step
             }
-            guard compared >= max(blocks * 2, rows * 2) else { return nil }
+            // Blank cells are not counted, so a page with large type and wide margins has few cells left.
+            guard compared >= max(blocks * 3, rows / 4) else { return nil }
             return Double(same) / Double(compared)
         }
 

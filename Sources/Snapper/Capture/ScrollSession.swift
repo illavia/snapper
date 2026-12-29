@@ -106,6 +106,8 @@ final class ScrollSession {
     /// Longest time the content took to start moving after a turn of the wheel.
     private var reaction: TimeInterval = 0
     private var turns = 0
+    private var debugGood: CGImage?
+    private var debugBad: CGImage?
     /// Wheel lines sent per turn, and how far the content went on the current turn (pixels).
     private var lines = 3
     private var movedThisTurn = 0
@@ -167,6 +169,8 @@ final class ScrollSession {
         guard !Task.isCancelled, let outcome else { return }
         frames += 1
         if case .noMatch = outcome { lost += 1 }
+        // Debug aid: keep the last frame that lined up and the newest one that did not.
+        if case .noMatch = outcome { debugBad = image } else { debugGood = image }
         busy += Date().timeIntervalSince(began)
 
         switch outcome {
@@ -241,6 +245,15 @@ final class ScrollSession {
         autoButton?.setTitle("Auto-scroll")
         if let status { showNotice(status) } else { showProgress() }
         Log.write("auto-scroll: stopped\(status.map { " (\($0))" } ?? "")")
+        if status != nil, FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/Logs/Snapper-debug") {
+            for (name, image) in [("good", debugGood), ("bad", debugBad)] {
+                guard let image else { continue }
+                let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Snapper-debug/\(name).png")
+                if let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dest, image, nil); CGImageDestinationFinalize(dest)
+                }
+            }
+        }
     }
 
     /// A third of the area a turn leaves plenty of overlap for matching.

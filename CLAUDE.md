@@ -127,6 +127,11 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
   offset is also accepted at 50% if it stands 20 points clear of any other.
   Only cells with detail in them are compared: on a mostly white page (BBC News) blank cells
   agreeing made a wrong offset score 68% against 75% for the right one.
+  With blank cells left out, a zoomed-in page has few cells to compare: the minimum is kept low
+  (`rows / 4`), because a higher one silently skipped the correct offset.
+- **Debugging a scroll that will not line up.** Create the folder `~/Library/Logs/Snapper-debug`:
+  when Auto-scroll loses its place it saves `good.png` (last frame that lined up) and `bad.png`
+  there, and the log's `no match` lines give the best offset and its score. Delete the folder after.
 - **Auto-scroll wheel turns.** Safari ignores pixel-unit wheel events; line units (what a mouse
   sends) work in Safari and Chrome, and the line count tunes itself each turn. iPhone Mirroring
   ignores both. Auto-scroll waits for the page to stop changing before each turn.
