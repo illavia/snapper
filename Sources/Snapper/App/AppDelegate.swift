@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.registerAll()
 
         if !CaptureEngine.hasPermission { CGRequestScreenCaptureAccess() }
-        Log.write("launched, screen permission: \(CaptureEngine.hasPermission), auto-scroll permission: \(CGPreflightPostEventAccess())")
+        Log.write("launched, screen permission: \(CaptureEngine.hasPermission), auto-scroll permission: \(ScrollSession.mayScroll)")
         TextGrab.warmUp()
         EditStore.prune()
     }

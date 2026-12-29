@@ -59,8 +59,9 @@ height so far, with Auto-scroll, Done (Return) and Cancel (Esc).
 
 - **Auto-scroll** moves the pointer to the middle of the area, turns the wheel for you until the
   content stops moving, then saves the capture by itself. Press the button again to stop it, or Esc
-  to cancel. It needs the Accessibility permission (System Settings > Privacy & Security >
-  Accessibility, turn on Snapper); the first press asks for it. On a page that keeps loading more as
+  to cancel. It needs permission to control the Mac: in System Settings > Privacy & Security, turn on
+  Snapper under System & App Protection Override (macOS 27; on macOS 26 and earlier the list is
+  called Accessibility). The first press asks for it; if Snapper is not in the list, add it with +. On a page that keeps loading more as
   you go, it carries on until 40,000 pixels.
 - Sticky headers and footers are kept once.
 - Things that stay put while the rest scrolls (a browser side panel, a floating bar) no longer stop

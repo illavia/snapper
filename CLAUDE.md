@@ -147,5 +147,8 @@ another app, recording a shortcut with real keys, the £ sign in grabbed text, s
 - Auto-scroll was left out at first and added on 29 Dec 2026 at the owner's request, as a button on
   the scrolling bar. It posts wheel events, so it needs the Accessibility permission, which only the
   owner can switch on.
+- On macOS 27 that switch is not under Accessibility (that list is now only for assistive tools
+  with an Apple entitlement). It is Privacy & Security > System & App Protection Override. The app
+  asks with `AXIsProcessTrustedWithOptions`; `CGRequestPostEventAccess` alone showed nothing.
 - A Windows version was considered on 17 Nov 2026 and parked: it is a full rewrite, needs a Windows
   machine to test on, and nobody has asked for it.

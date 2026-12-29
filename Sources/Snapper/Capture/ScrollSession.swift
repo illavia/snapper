@@ -272,13 +272,24 @@ final class ScrollSession {
         movedSincePost = false
     }
 
+    /// macOS 27 moved ordinary apps out of the Accessibility list into a new one.
+    static var permissionPlace: String {
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
+            ? "System & App Protection Override" : "Accessibility"
+    }
+
+    static var mayScroll: Bool { AXIsProcessTrusted() || CGPreflightPostEventAccess() }
+
     @objc fileprivate func autoClicked() {
         if auto { stopAuto(); return }
         // Turning the wheel for the user needs the Accessibility permission.
-        guard CGPreflightPostEventAccess() else {
-            CGRequestPostEventAccess()
+        guard Self.mayScroll else {
+            // This is the call that puts Snapper in the Accessibility list and shows the system prompt.
+            // CGRequestPostEventAccess alone did neither.
+            let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(prompt)
             Log.write("auto-scroll: no permission to scroll")
-            showNotice("Turn on Snapper in System Settings › Accessibility, then press Auto-scroll")
+            showNotice("Allow Snapper under \(Self.permissionPlace) in Privacy & Security")
             return
         }
         startAuto()
