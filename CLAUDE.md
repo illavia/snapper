@@ -23,7 +23,7 @@ current when behaviour changes. This file holds what a new session needs that th
 ## Build, run, test
 
     ./build.sh && open /Applications/Snapper.app     # local build, installs and relaunches
-    swift test                                       # stitching logic, 9 tests
+    swift test                                       # stitching logic, 10 tests
 
 - To compile without touching the installed app: `./build.sh --no-install` (builds and signs into
   `build/` only). `./release.sh --no-notarise` stops before anything is sent to Apple.
@@ -121,6 +121,13 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
   Cells that do not change in place (side panels, floating bars, margins) are left out of the
   matching, and an offset is accepted when 85% of the rest agree; comparing whole rows failed on a
   browser window with a side panel.
+  A frame that is mostly unmoved, or whose text is unmoved, is a change in place (a picture fading
+  in), not a lost frame: the stitcher refreshes its picture (`.updated`). Without that, every later
+  frame was compared with a picture the page no longer showed. When pictures load mid-scroll, an
+  offset is also accepted at 50% if it stands 20 points clear of any other.
+- **Auto-scroll wheel turns.** Safari ignores pixel-unit wheel events; line units (what a mouse
+  sends) work in Safari and Chrome, and the line count tunes itself each turn. iPhone Mirroring
+  ignores both. Auto-scroll waits for the page to stop changing before each turn.
 - **Text recognition** takes tens of seconds the first time after launch, so it is warmed up in the
   background at start.
 - **Text marks** are drawn as solid labels. An outline or glow was unreadable on busy backgrounds.
@@ -129,8 +136,8 @@ by default, or whatever folder is chosen in Settings; the log line gives the exa
 
 ## Not yet checked by a real hand
 
-Auto-scroll from start to finish (it needs the Accessibility switch, so it has only been checked as
-far as the permission message), the print panel itself and paper from a real printer, Print… in the history right-click menu,
+Auto-scroll on real sites (it is checked on local test pages in Safari and Chrome, including one
+with late-loading pictures), the print panel itself and paper from a real printer, Print… in the history right-click menu,
 clicking the hover ✕ in history and the Trash button on the thumbnail,
 trackpad pinch zoom in the editor, hover buttons with a real mouse, dragging the thumbnail into
 another app, recording a shortcut with real keys, the £ sign in grabbed text, scrolling a PDF.

@@ -28,12 +28,17 @@ public final class ScrollStitcher {
         case appended(rows: Int)
         /// Content moved (for example back up) but nothing new was revealed.
         case moved(offset: Int)
+        /// Nothing moved, but part of the content changed where it sits (an image finished loading).
+        /// The stitched picture was brought up to date.
+        case updated
         /// Could not line this frame up with the previous one; it was ignored.
         case noMatch
     }
 
     public private(set) var width = 0
     public private(set) var totalHeight = 0
+    /// Why the last frame did or did not line up, for the log.
+    public private(set) var diagnostic = ""
 
     private var frameHeight = 0
     private var canvas: [UInt8] = []
@@ -52,6 +57,10 @@ public final class ScrollStitcher {
     private let cellTolerance = 1.5
     /// Share of the compared cells that must agree for an offset to be accepted.
     private let matchShare = 0.85
+    /// When no offset reaches `matchShare`: the least share accepted, and how far it must stand above
+    /// the best offset elsewhere.
+    private let looseShare = 0.5
+    private let peakMargin = 0.2
 
     public init() {}
 
@@ -85,7 +94,25 @@ public final class ScrollStitcher {
             bottom += 1
         }
 
+        /// Same place, newer content. Keep the newer pixels, otherwise every later frame is compared
+        /// with a picture the page no longer shows and nothing lines up again.
+        func refreshInPlace() -> Outcome {
+            misses = 0
+            previous = current
+            let rowBytes = width * 4
+            let first = top, last = min(h - bottom, totalHeight - position)
+            if first < last {
+                canvas.replaceSubrange(((position + first) * rowBytes)..<((position + last) * rowBytes),
+                                       with: frame.data[(first * rowBytes)..<(last * rowBytes)])
+            }
+            return .updated
+        }
+        if changedInPlace(previous: previous, current: current, top: top, bottom: bottom) { return refreshInPlace() }
+
         guard let offset = findOffset(previous: previous, current: current, top: top, bottom: bottom) else {
+            // Most of the frame is exactly where it was, so the page did not scroll: something in the
+            // rest changed by itself (a picture fading in).
+            if (top + bottom) * 2 >= h { return refreshInPlace() }
             // If nothing has been stitched yet and the view keeps disagreeing with the first frame,
             // the first frame was probably taken mid-change (page still loading). Start again from here.
             misses += 1
@@ -161,6 +188,27 @@ public final class ScrollStitcher {
         return Double(total) / signatureScale
     }
 
+    /// True when the content has not scrolled but some of it changed where it sits.
+    ///
+    /// Judged on the cells that carry detail (text, edges): when the page scrolls, almost none of them
+    /// stay the same in place; when an image loads late, most of them do.
+    private func changedInPlace(previous: [Int32], current: [Int32], top: Int, bottom: Int) -> Bool {
+        let h = frameHeight
+        let start = top + 1, end = h - bottom
+        // Only a thin strip differs: a scroll would have changed far more than that.
+        guard end - start >= 24 else { return true }
+        let cellScale = signatureScale / Double(blocks)
+        let detailLimit = Int32(cellTolerance * cellScale)
+        let sameLimit = Int32(rowTolerance * cellScale)
+        var detail = 0, same = 0
+        for i in (start * blocks)..<(end * blocks) where abs(previous[i] - previous[i - blocks]) > detailLimit {
+            detail += 1
+            if abs(previous[i] - current[i]) <= sameLimit { same += 1 }
+        }
+        diagnostic = "in place: \(same) of \(detail) detail cells the same, band \(start)-\(end)"
+        return detail >= blocks * 6 && Double(same) >= Double(detail) * 0.6
+    }
+
     /// Finds `d` such that current[y] == previous[y + d] inside the moving band. Positive means scrolled down.
     ///
     /// Cells that did not change in place are left out of the comparison. That covers anything that
@@ -216,15 +264,33 @@ public final class ScrollStitcher {
         }
 
         var best: (d: Int, share: Double)?
+        var shares: [(d: Int, share: Double)] = []
         search: for magnitude in 1...maxShift {
             for d in [magnitude, -magnitude] {
-                guard let s = share(d, step: step), s >= matchShare else { continue }
+                guard let s = share(d, step: step) else { continue }
+                shares.append((d, s))
+                guard s >= matchShare else { continue }
                 if best == nil || s > best!.share + 0.01 { best = (d, s) }
                 // As good as it gets; the smallest such shift is the one to trust.
                 if s >= 0.995 { break search }
             }
         }
-        guard let candidate = best, let exact = share(candidate.d, step: 1) else { return nil }
-        return exact >= matchShare ? candidate.d : nil
+        if let candidate = best, let exact = share(candidate.d, step: 1), exact >= matchShare {
+            return candidate.d
+        }
+        // Nothing agrees well enough. If part of the content changed while it moved (pictures fading
+        // in on a news page), the right offset still stands clear of every other one: accept that.
+        let peak0 = shares.max(by: { $0.share < $1.share })
+        let rival0 = shares.filter { abs($0.d - (peak0?.d ?? 0)) > 32 }.max(by: { $0.share < $1.share })
+        diagnostic += "; best offset \(peak0?.d ?? 0) agrees \(Int((peak0?.share ?? 0) * 100))%, next \(rival0?.d ?? 0) \(Int((rival0?.share ?? 0) * 100))%, moving \(moving), tried \(shares.count)"
+        guard let peak = shares.max(by: { $0.share < $1.share }), peak.share >= looseShare else { return nil }
+        let rival = shares.filter { abs($0.d - peak.d) > 32 }.map(\.share).max() ?? 0
+        guard peak.share - rival >= peakMargin else { return nil }
+        // The coarse search may be a row or two off; take the best of its neighbours.
+        var exactBest = (d: peak.d, share: share(peak.d, step: 1) ?? 0)
+        for d in (peak.d - step)...(peak.d + step) where d != 0 && abs(d) <= maxShift {
+            if let s = share(d, step: 1), s > exactBest.share { exactBest = (d, s) }
+        }
+        return exactBest.share >= looseShare ? exactBest.d : nil
     }
 }

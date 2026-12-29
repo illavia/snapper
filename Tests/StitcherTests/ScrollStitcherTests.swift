@@ -107,7 +107,8 @@ final class ScrollStitcherTests: XCTestCase {
         for i in 0..<(100 * 4 * 3) { changed.data[i] = 0 }
         let stitcher = ScrollStitcher()
         stitcher.add(blank)
-        XCTAssertEqual(stitcher.add(changed), .noMatch)
+        // Taken as a change in place: the picture is refreshed, and no scroll distance is made up.
+        XCTAssertEqual(stitcher.add(changed), .updated)
         XCTAssertEqual(stitcher.totalHeight, 200)
     }
 
@@ -183,5 +184,34 @@ final class ScrollStitcherTests: XCTestCase {
             XCTAssertEqual(stitcher.add(frame), .appended(rows: step), "step \(step)")
         }
         XCTAssertEqual(stitcher.totalHeight, offset + 400)
+    }
+
+    func testImageThatLoadsLateIsPickedUp() {
+        // A news page: pictures appear a moment after their part of the page scrolls into view.
+        let page = makePage(width: 320, height: 2600, seed: 41)
+        var blank = page
+        // Until loaded, every picture (60 rows in each 200, left half) is flat grey.
+        func grey(_ frame: PixelFrame, from firstRow: Int, pageOffset: Int) -> PixelFrame {
+            var data = frame.data
+            for y in 0..<frame.height where (y + pageOffset) >= firstRow && (y + pageOffset) % 200 < 60 {
+                for x in 0..<160 { let p = (y * frame.width + x) * 4; data[p] = 200; data[p + 1] = 200; data[p + 2] = 200 }
+            }
+            return PixelFrame(width: frame.width, height: frame.height, data: data)
+        }
+        blank = grey(page, from: 0, pageOffset: 0)
+        _ = blank
+        let stitcher = ScrollStitcher()
+        var offset = 0
+        XCTAssertEqual(stitcher.add(view(page, offset: 0, viewHeight: 400)), .first)
+        for step in [130, 130, 130, 130, 130, 130, 130, 130] {
+            offset += step
+            // First the frame arrives with the newly revealed pictures still grey...
+            let loaded = view(page, offset: offset, viewHeight: 400)
+            let early = grey(loaded, from: offset + 400 - step, pageOffset: offset)
+            XCTAssertEqual(stitcher.add(early), .appended(rows: step), "step to \(offset)")
+            // ...then the pictures load without anything moving.
+            if early != loaded { XCTAssertEqual(stitcher.add(loaded), .updated, "load at \(offset)") }
+        }
+        XCTAssertEqual(stitcher.result(), view(page, offset: 0, viewHeight: offset + 400))
     }
 }

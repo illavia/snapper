@@ -106,6 +106,9 @@ final class ScrollSession {
     /// Longest time the content took to start moving after a turn of the wheel.
     private var reaction: TimeInterval = 0
     private var turns = 0
+    /// Wheel lines sent per turn, and how far the content went on the current turn (pixels).
+    private var lines = 3
+    private var movedThisTurn = 0
 
     /// `auto` starts auto-scroll straight away (test hook); normally the bar's button does.
     static func start(rect: CGRect, screen: NSScreen, auto: Bool = false,
@@ -169,7 +172,8 @@ final class ScrollSession {
         switch outcome {
         case .noMatch:
             misses += 1
-            if misses >= 12 {
+            if misses % 15 == 1 { Log.write("scrolling: no match (\(misses)): \(stitcher.diagnostic)") }
+            if misses >= (auto ? 60 : 12) {
                 if auto {
                     stopAuto("Auto-scroll lost its place. Press Done to keep what it has")
                 } else {
@@ -179,7 +183,7 @@ final class ScrollSession {
         case .first, .appended, .moved:
             misses = 0
             showProgress()
-        case .unchanged:
+        case .unchanged, .updated:
             if misses == 0 { showProgress() }
         }
         if stitcher.totalHeight >= Self.maxHeight { finish(deliver: true); return }
@@ -224,6 +228,8 @@ final class ScrollSession {
         everMoved = false
         reaction = 0
         turns = 0
+        lines = 3
+        movedThisTurn = 0
         autoButton?.setTitle("Stop auto")
         showProgress()
         Log.write("auto-scroll: started, \(wheelStep) pt a turn")
@@ -242,6 +248,11 @@ final class ScrollSession {
 
     private func driveAuto(after outcome: ScrollStitcher.Outcome) {
         switch outcome {
+        case .appended(let rows): movedThisTurn += rows
+        case .moved(let offset): movedThisTurn += abs(offset)
+        default: break
+        }
+        switch outcome {
         case .appended, .moved:
             if !movedSincePost, let lastPost {
                 // How long this app takes to react to the wheel. A mirrored iPhone takes far longer than a browser.
@@ -254,14 +265,25 @@ final class ScrollSession {
             lastMove = Date()
         case .unchanged:
             quiet += 1
+        case .updated:
+            // Still loading: wait, so the next turn starts from a finished picture.
+            quiet = 0
+            lastMove = Date()
         case .first, .noMatch:
             break
         }
+        // While frames are not lining up, turning the wheel again would only move further from the last good one.
+        if case .noMatch = outcome { return }
         let sincePost = lastPost.map { Date().timeIntervalSince($0) } ?? .infinity
         if movedSincePost {
             // The content is moving, or has moved: wait until it has been still for a moment.
             let still = Date().timeIntervalSince(lastMove)
             guard lastPost == nil || (quiet >= 2 && still > min(max(reaction, 0.06), 0.4)) || sincePost > 2.5 else { return }
+            // Aim each turn at about a third of the area.
+            if movedThisTurn > 0 {
+                let target = Double(wheelStep) * Double(screen.backingScaleFactor)
+                lines = Int(min(max((Double(lines) * target / Double(movedThisTurn)).rounded(), 1), 80))
+            }
         } else {
             // Nothing has moved since the last turn. Give the app time to react before counting it.
             let patience = everMoved ? min(max(reaction * 3, 0.5), 1.5) : 1.5
@@ -269,7 +291,7 @@ final class ScrollSession {
             stalls += 1
             if stalls >= (everMoved ? 2 : 3) {
                 if everMoved {
-                    Log.write("auto-scroll: reached the end at \(stitcher.totalHeight) px after \(turns) turns")
+                    Log.write("auto-scroll: reached the end at \(stitcher.totalHeight) px after \(turns) turns, \(lines) lines a turn")
                     finish(deliver: true)
                 } else {
                     stopAuto("Auto-scroll could not move this. Scroll it yourself, then press Done")
@@ -285,17 +307,13 @@ final class ScrollSession {
             stopAuto("Stopped: the pointer left the area. Press Auto-scroll to go on")
             return
         }
-        // Several small turns in quick succession, as a real wheel sends them. One big jump is
-        // ignored by some apps.
-        let parts = 6
-        for part in 0..<parts {
-            let amount = wheelStep / parts + (part == 0 ? wheelStep % parts : 0)
-            guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                      wheel1: Int32(-amount), wheel2: 0, wheel3: 0) else { return }
-            event.location = location
-            event.post(tap: .cghidEventTap)
-            usleep(4_000)
-        }
+        // Line units, as an ordinary mouse wheel sends. Safari ignored pixel-unit turns altogether.
+        // How far a line moves differs from app to app, so the count is tuned as it goes.
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                  wheel1: Int32(-lines), wheel2: 0, wheel3: 0) else { return }
+        event.location = location
+        event.post(tap: .cghidEventTap)
+        movedThisTurn = 0
         turns += 1
         lastPost = Date()
         quiet = 0
