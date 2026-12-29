@@ -296,6 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 HistoryWindowController.shared.show()
             case "about": menuAbout()
             case "scrolldone": ScrollSession.finishCurrent()
+            case "scrollauto": ScrollSession.pressAutoOnCurrent()
             case "selftest":
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 SelfTest.run(kind: items.first(where: { $0.name == "kind" })?.value ?? "", items: items, delegate: self)

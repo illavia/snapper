@@ -59,7 +59,7 @@ public final class ScrollStitcher {
     private let matchShare = 0.85
     /// When no offset reaches `matchShare`: the least share accepted, and how far it must stand above
     /// the best offset elsewhere.
-    private let looseShare = 0.5
+    private let looseShare = 0.35
     private let peakMargin = 0.2
 
     public init() {}

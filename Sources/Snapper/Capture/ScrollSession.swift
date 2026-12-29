@@ -124,6 +124,8 @@ final class ScrollSession {
 
     /// Test hook and safety net.
     static func finishCurrent() { current?.finish(deliver: true) }
+    /// Test hook: presses Auto-scroll on the running session, as a click on the bar would.
+    static func pressAutoOnCurrent() { current?.autoClicked() }
     static func cancelCurrent() { current?.finish(deliver: false) }
 
     private init(rect: CGRect, screen: NSScreen, completion: @escaping (CGImage, CGFloat) -> Void) {
